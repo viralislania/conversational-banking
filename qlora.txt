@@ -1,0 +1,36 @@
+# QLoRA fine-tuning dependencies — Phase C
+#
+# IMPORTANT (AMD ROCm 7.0 / torch 2.8.0+):
+#   Do NOT reinstall torch from the PyPI ROCm index — that would downgrade your
+#   existing ROCm 7.0 build to ROCm 6.2.  Only install the packages below:
+#
+#   pip install -r qlora.txt
+#
+# For NVIDIA (A100/H100), install torch first, then this file:
+#   pip install torch torchvision torchaudio
+#   pip install -r qlora.txt
+
+# ── Training stack ─────────────────────────────────────────────────────────────
+transformers>=4.46.0,<5.0           # matches requirements.txt pin; 5.x has breaking API changes
+peft>=0.13.0                        # LoRA / QLoRA adapters; API stable across 0.13+
+trl>=0.12.0                         # API adapts at runtime: DataCollatorForCompletionOnlyLM path + max_seq_length/max_length kwarg
+accelerate>=1.1.0                   # multi-GPU + gradient checkpointing; compatible with torch 2.8
+
+# ── Quantization (4-bit / 8-bit only) ─────────────────────────────────────────
+# bitsandbytes is NOT needed for QUANT=none (bf16 full precision — recommended for MI300X).
+# For QUANT=4bit or QUANT=8bit on ROCm 7.0, there are no PyPI wheels; build from source:
+#   git clone https://github.com/bitsandbytes-foundation/bitsandbytes && cd bitsandbytes
+#   cmake -DCOMPUTE_BACKEND=HIP -DAMDGPU_TARGETS=gfx942 -S . && make && pip install -e .
+#
+# Uncomment only if using quantized training on a non-ROCm 7.0 platform:
+# bitsandbytes>=0.44.0
+
+# ── Logging ────────────────────────────────────────────────────────────────────
+wandb>=0.17.0                       # required when WANDB_API_KEY is set; set WANDB_MODE=disabled to skip
+tqdm>=4.66.0
+
+# ── Post-training: quantize + serve ───────────────────────────────────────────
+# AWQ quantization (run AFTER merging LoRA adapter)
+# autoawq>=0.2.6   # check ROCm 7.0 compatibility before installing
+# vLLM serving (install separately — heavy dependency)
+# pip install vllm>=0.6.0
