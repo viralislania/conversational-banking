@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""
-evaluate.py — Measure the fine-tuned model on the held-out eval set.
-
-Reports the metrics named in the build plan:
-  - JSON validity rate   (did the model emit parseable JSON when required?)
-  - Intent accuracy       (exact intent match)
-  - Slot F1               (token-level over slot key:value pairs)
-  - Tool-call correctness (right tool + right args, for action examples)
-
-Run this BOTH on the un-fine-tuned base (Phase A baseline) and after QLoRA,
-and again after 4-bit quantization to catch any JSON-validity regression.
-"""
 
 import json, os, re
 import requests

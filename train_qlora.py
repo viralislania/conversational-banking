@@ -2,81 +2,6 @@
 """
 train_qlora.py — Fine-tune Qwen3-30B-A3B-Instruct on the banking dataset.
 
-Model: Qwen/Qwen3-30B-A3B-Instruct-2507 (MoE: 30B total, ~3B active per token)
-  - Active params per token ≈ 3B → inference speed similar to a 3B dense model
-  - 30B total weights → richer knowledge, better instruction following than 8B dense
-  - Native thinking-mode control via tokenizer (no post-processing strip needed)
-  - ChatML template (<|im_start|> / <|im_end|>) — NOT Llama headers
-
-Supports three precision modes (QUANT env var):
-  none   — full bf16, no quantization (AMD MI300X 192 GB HBM3 → recommended)
-  8bit   — LLM.int8() base + bf16 LoRA  (A100-80 GB)
-  4bit   — NF4 QLoRA, double-quant       (A100-40 GB / RTX 4090)
-
-VRAM budget for Qwen3-30B-A3B (all 30B weights must be loaded for MoE routing):
-  Mode   | Weights  | Optimizer | Total
-  none   | ~60 GB   | ~12 GB    | ~72 GB   (fits MI300X 192 GB easily)
-  8bit   | ~32 GB   |  ~6 GB    | ~38 GB
-  4bit   | ~18 GB   |  ~4 GB    | ~22 GB
-
-LoRA strategy for MoE:
-  Target ONLY attention projections (always-active layers), NOT expert FFN.
-  Targeting gate_proj/up_proj/down_proj on a MoE model creates one LoRA adapter
-  per expert (64+ adapters/layer) → enormous adapter, sparse gradient signal.
-  Attention-only LoRA gives dense gradients on every token and covers the
-  instruction-following behaviour that matters most for format/intent tasks.
-
-Env vars
-────────
-  MODEL_ID        Qwen/Qwen3-30B-A3B-Instruct-2507
-  QUANT           none | 8bit | 4bit   (default: none)
-  TRAIN_FILE      data/clean_data/train.jsonl
-  EVAL_FILE       data/clean_data/eval.jsonl
-  OUTPUT_DIR      out/bank-qwen3-lora
-  HF_TOKEN        HuggingFace access token (if model is gated)
-  LORA_R          16
-  LORA_ALPHA      32
-  LORA_DROPOUT    0.05
-  BATCH_SIZE      4   (per device)
-  GRAD_ACCUM      8   (effective batch = BATCH_SIZE * GRAD_ACCUM * n_gpus)
-  LR              2e-4
-  EPOCHS          3
-  MAX_SEQ_LEN     2048
-  WARMUP_RATIO    0.05
-  SAVE_STEPS      200
-  LOG_STEPS       20
-  ALLOW_THINKING  0   (1 = keep Qwen3 <think> tokens; 0 = enable_thinking=False)
-  WANDB_PROJECT   bank-agent-qlora
-
-Run
-───
-  # Recommended: full bf16 on MI300X
-  QUANT=none python src/finetune/train_qlora.py
-
-  # Multi-GPU
-  QUANT=none accelerate launch --num_processes 4 src/finetune/train_qlora.py
-
-Deployment options
-──────────────────
-  Option A — LoRA-native serving (best for iteration, no merge step):
-    vllm serve Qwen/Qwen3-30B-A3B-Instruct-2507 \\
-        --enable-lora \\
-        --lora-modules banking=out/bank-qwen3-lora \\
-        --max-model-len 4096 --port 8001
-
-  Option B — Merge → quantize → serve (best for production latency):
-    # 1. Merge LoRA into base weights
-    python -c "
-    from peft import AutoPeftModelForCausalLM
-    m = AutoPeftModelForCausalLM.from_pretrained('out/bank-qwen3-lora')
-    m = m.merge_and_unload()
-    m.save_pretrained('out/bank-qwen3-merged')
-    "
-    # 2. Serve (add --quantization awq after AWQ quantization)
-    vllm serve out/bank-qwen3-merged --max-model-len 4096 --port 8001
-
-  # 3. Evaluate
-  EVAL_BASE_URL=http://localhost:8001/v1 python -m src.finetune.evaluate
 """
 from __future__ import annotations
 
@@ -116,15 +41,8 @@ class Cfg:
 
 C = Cfg()
 
-# Qwen3 uses ChatML format. DataCollatorForCompletionOnlyLM identifies the start
-# of each assistant turn by this exact byte sequence in the tokenized input.
-# Different from Llama's <|start_header_id|>assistant<|end_header_id|>\n\n.
 _ASSISTANT_HEADER = "<|im_start|>assistant\n"
 
-# MoE LoRA: target ONLY the 4 attention projections (always active on every token).
-# Do NOT include gate_proj / up_proj / down_proj — on a MoE model those names match
-# every expert layer, creating 64+ separate LoRA adapters per transformer block with
-# sparse gradient updates per adapter. Attention-only gives dense signal every step.
 _TARGET_MODULES = [
     "q_proj", "k_proj", "v_proj", "o_proj",
 ]
@@ -233,10 +151,6 @@ def load_model_and_tokenizer():
         device_map="auto",
         trust_remote_code=True,
         dtype=torch.bfloat16,
-        # SDPA: PyTorch's built-in scaled dot-product attention.
-        # ROCm-safe (no flash-attn install needed), ~3× less VRAM than eager,
-        # and compatible with gradient checkpointing. flash_attention_2 requires
-        # a separate AMD FA2 build — use sdpa until that's verified on ROCm 7.0.
         attn_implementation="sdpa",
     )
     if C.hf_token:
@@ -248,13 +162,8 @@ def load_model_and_tokenizer():
 
     model = AutoModelForCausalLM.from_pretrained(C.model_id, **model_kwargs)
 
-    # Disable KV cache — required when gradient_checkpointing=True.
-    # Without this, Trainer raises: ValueError: use_cache=True is incompatible
-    # with gradient checkpointing.
     model.config.use_cache = False
 
-    # Required so gradients flow into frozen base weights for LoRA.
-    # Must be called AFTER from_pretrained and BEFORE get_peft_model.
     model.enable_input_require_grads()
 
     return model, tok
@@ -281,18 +190,6 @@ def apply_lora(model):
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def _trl_imports():
-    """Version-adaptive TRL imports.
-
-    DataCollatorForCompletionOnlyLM moved across TRL releases:
-      0.12–0.14 : top-level trl
-      0.15       : trl.trainer.utils
-      0.16+      : possibly trl.data_utils or removed entirely
-
-    Falls back to an inline implementation so training always works regardless
-    of which TRL version is installed.
-
-    SFTConfig kwarg: max_seq_length (trl < 0.13) → max_length (trl >= 0.13)
-    """
     import importlib, pkgutil
     import trl as _trl
     from trl import SFTTrainer, SFTConfig

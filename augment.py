@@ -1,28 +1,4 @@
 #!/usr/bin/env python3
-"""
-augment.py — Expand hand-written seeds + banking77 into a full training set.
-
-Pipeline
-────────
-1. Load hand-written seeds from data/*.jsonl.
-2. Load banking77 — tries local banking_data/ CSV first (no network),
-   then falls back to HuggingFace parquet (datasets >= 3.0; legacy scripts removed).
-3. Map banking77's 77 category names to our 10-intent schema; keep only
-   high-confidence mappings (BANKING77_MAP below).
-4. For each classification/slot seed: ask a teacher LLM to generate N
-   paraphrases in EN / HI (Devanagari) / Hinglish (Roman) — targets unchanged.
-5. For banking77 examples: Hinglish paraphrases only (originals are English).
-6. Validate → deduplicate → 85/15 shuffle-split →
-   data/clean_data/train.jsonl + data/clean_data/eval.jsonl.
-
-Run:
-  # Teacher LLM served locally (vLLM, Ollama, etc.)
-  AUG_BASE_URL=http://localhost:8001/v1 AUG_MODEL=Qwen/Qwen3-30B-A3B-Instruct-2507 \\
-      python -m src.finetune.augment
-
-  # Or with Gemini (set GEMINI_API_KEY)
-  AUG_PROVIDER=gemini python -m src.finetune.augment
-"""
 from __future__ import annotations
 
 import csv, glob, json, os, random, re, time

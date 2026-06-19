@@ -110,7 +110,7 @@ flutter run -d macos
 ## File Structure
 
 ```
-voiceagent/
+conversationalbanking/
 ├── .env.example                # Copy to .env, add GEMINI_API_KEY
 ├── requirements.txt            # Core dependencies
 ├── requirements/
