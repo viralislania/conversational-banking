@@ -82,3 +82,13 @@ CREATE TABLE IF NOT EXISTS complaints (
     status        TEXT DEFAULT 'open',
     created_at    TEXT
 );
+
+CREATE TABLE IF NOT EXISTS bills (
+    bill_id      TEXT PRIMARY KEY,
+    customer_id  TEXT REFERENCES customers(customer_id),
+    biller_name  TEXT,
+    biller_type  TEXT,
+    due_date     TEXT,
+    amount       REAL,
+    status       TEXT DEFAULT 'due'
+);

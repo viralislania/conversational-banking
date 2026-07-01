@@ -75,6 +75,20 @@ def create_payment_consent(
     })
 
 
+# ── Bills ────────────────────────────────────────────────────────────────────
+
+def list_bills(customer_id: str) -> dict:
+    return _get("/bills", customer_id=customer_id)
+
+
+def pay_bill(customer_id: str, bill_id: str, from_account: str) -> dict:
+    return _post("/bill-payments", {
+        "customer_id":  customer_id,
+        "bill_id":      bill_id,
+        "from_account": from_account,
+    })
+
+
 # ── Complaints ────────────────────────────────────────────────────────────────
 
 def raise_complaint(
@@ -112,4 +126,6 @@ TOOL_REGISTRY: dict[str, callable] = {
     "execute_payment":         execute_payment,
     "raise_complaint":         raise_complaint,
     "search_help_docs":        search_help_docs,
+    "list_bills":              list_bills,
+    "pay_bill":                pay_bill,
 }

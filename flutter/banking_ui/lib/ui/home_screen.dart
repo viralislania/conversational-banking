@@ -95,6 +95,8 @@ class _HomeScreenState extends State<HomeScreen> {
               slivers: [
                 SliverToBoxAdapter(child: _GreetingCard(store: _store)),
                 SliverToBoxAdapter(child: _BalanceCard(store: _store, onTap: _openChat)),
+                SliverToBoxAdapter(child: _QuickActionsRow(
+                  onAction: (seed) => _openChat(message: seed))),
                 if (_records.isNotEmpty) ...[
                   SliverToBoxAdapter(child: _RecentHeader()),
                   SliverList(
@@ -384,6 +386,72 @@ class _HistoryTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// ── Quick actions ─────────────────────────────────────────────────────────────
+
+class _QuickActionsRow extends StatelessWidget {
+  const _QuickActionsRow({required this.onAction});
+  final void Function(String seed) onAction;
+
+  static const _actions = [
+    ('Balance',      '💳', 'What is my balance?'),
+    ('Send money',   '↗️', 'I want to transfer money'),
+    ('Open FD',      '📈', 'I want to open a fixed deposit'),
+    ('Pay bills',    '📄', 'Show my pending bills'),
+    ('Statement',    '📋', 'Show my account statement'),
+    ('Help & FAQ',   '❓', 'Mujhe help chahiye'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 0, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Quick actions',
+              style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w600,
+                  color: BankingTheme.contentSecondary)),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: _actions.map((a) => Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: GestureDetector(
+                  onTap: () => onAction(a.$3),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: BankingTheme.surfaceCard,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: BankingTheme.borderSubtle),
+                      boxShadow: const [
+                        BoxShadow(color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2)),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(a.$2, style: const TextStyle(fontSize: 16)),
+                        const SizedBox(width: 6),
+                        Text(a.$1,
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w600,
+                                color: BankingTheme.contentPrimary)),
+                      ],
+                    ),
+                  ),
+                ),
+              )).toList(),
+            ),
+          ),
+        ],
       ),
     );
   }

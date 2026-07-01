@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 import '../logic/chat_store.dart';
 import 'theme.dart';
 import 'widgets/empty_state.dart';
 import 'widgets/input_bar.dart';
 import 'widgets/message_tile.dart';
+import 'widgets/voice_overlay.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -30,11 +32,20 @@ class _ChatScreenState extends State<ChatScreen> {
   final _textController   = TextEditingController();
   final _scrollController = ScrollController();
 
+  // Voice
+  final SpeechToText _speech = SpeechToText();
+  bool _speechAvailable = false;
+  bool _isListening     = false;
+
   @override
   void initState() {
     super.initState();
     _store = ChatStore(onConversationStarted: widget.onConversationStarted);
     _store.messages.observe((_) => _scrollToBottom());
+
+    _speech.initialize().then((ok) {
+      if (mounted) setState(() => _speechAvailable = ok);
+    });
 
     if (widget.initialMessage != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -45,6 +56,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    if (_isListening) _speech.stop();
     _store.dispose();
     _textController.dispose();
     _scrollController.dispose();
@@ -75,46 +87,82 @@ class _ChatScreenState extends State<ChatScreen> {
     _send();
   }
 
+  Future<void> _toggleVoice() async {
+    if (_isListening) {
+      await _speech.stop();
+      setState(() => _isListening = false);
+      final t = _textController.text.trim();
+      if (t.isNotEmpty) _send();
+      return;
+    }
+    setState(() => _isListening = true);
+    await _speech.listen(
+      onResult: (result) {
+        setState(() {
+          _textController.text = result.recognizedWords;
+        });
+        if (result.finalResult) {
+          _speech.stop();
+          setState(() => _isListening = false);
+          final t = _textController.text.trim();
+          if (t.isNotEmpty) _send();
+        }
+      },
+      listenOptions: SpeechListenOptions(
+        listenMode: ListenMode.dictation,
+        cancelOnError: true,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: BankingTheme.surfaceBackground,
       appBar: _buildAppBar(context),
-      body: Column(
+      body: Stack(
         children: [
-          Observer(
-            builder: (_) => _store.errorMessage != null
-                ? _ErrorBanner(
-                    message: _store.errorMessage!,
-                    onDismiss: _store.clearError,
-                  )
-                : const SizedBox.shrink(),
+          Column(
+            children: [
+              Observer(
+                builder: (_) => _store.errorMessage != null
+                    ? _ErrorBanner(
+                        message: _store.errorMessage!,
+                        onDismiss: _store.clearError,
+                      )
+                    : const SizedBox.shrink(),
+              ),
+              Expanded(
+                child: Observer(
+                  builder: (_) => _store.messages.isEmpty
+                      ? EmptyState(onSuggestionTap: _sendSuggestion)
+                      : ListView.builder(
+                          controller: _scrollController,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
+                          itemCount: _store.messages.length,
+                          itemBuilder: (_, i) => MessageTile(
+                            _store.messages[i],
+                            _store,
+                          ),
+                        ),
+                ),
+              ),
+              Observer(
+                builder: (_) => InputBar(
+                  controller: _textController,
+                  isProcessing: _store.isProcessing,
+                  onSend: _send,
+                  isListening: _isListening,
+                  onMicTap: _speechAvailable ? _toggleVoice : null,
+                ),
+              ),
+            ],
           ),
-          Expanded(
-            child: Observer(
-              builder: (_) => _store.messages.isEmpty
-                  ? EmptyState(onSuggestionTap: _sendSuggestion)
-                  : ListView.builder(
-                      controller: _scrollController,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 12,
-                      ),
-                      itemCount: _store.messages.length,
-                      itemBuilder: (_, i) => MessageTile(
-                        _store.messages[i],
-                        _store,
-                      ),
-                    ),
-            ),
-          ),
-          Observer(
-            builder: (_) => InputBar(
-              controller: _textController,
-              isProcessing: _store.isProcessing,
-              onSend: _send,
-            ),
-          ),
+          if (_isListening)
+            VoiceOverlay(onDismiss: _toggleVoice),
         ],
       ),
     );

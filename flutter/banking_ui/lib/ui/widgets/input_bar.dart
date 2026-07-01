@@ -2,18 +2,22 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 
-/// Bottom input bar with text field + send button.
+/// Bottom input bar with text field + mic + send button.
 class InputBar extends StatelessWidget {
   const InputBar({
     super.key,
     required this.controller,
     required this.isProcessing,
     required this.onSend,
+    this.isListening = false,
+    this.onMicTap,
   });
 
   final TextEditingController controller;
   final bool isProcessing;
   final VoidCallback onSend;
+  final bool isListening;
+  final VoidCallback? onMicTap;
 
   @override
   Widget build(BuildContext context) {
@@ -34,6 +38,28 @@ class InputBar extends StatelessWidget {
         top: false,
         child: Row(
           children: [
+            // Mic button (left of text field)
+            if (onMicTap != null)
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                margin: const EdgeInsets.only(right: 4),
+                child: IconButton(
+                  onPressed: isProcessing ? null : onMicTap,
+                  style: IconButton.styleFrom(
+                    backgroundColor: isListening
+                        ? BankingTheme.brandPrimary
+                        : BankingTheme.surfaceSubtle,
+                    foregroundColor: isListening
+                        ? Colors.white
+                        : BankingTheme.contentSecondary,
+                    padding: const EdgeInsets.all(10),
+                    minimumSize: const Size(40, 40),
+                  ),
+                  icon: Icon(isListening
+                      ? Icons.stop_rounded
+                      : Icons.mic_rounded, size: 20),
+                ),
+              ),
             Expanded(
               child: TextField(
                 controller: controller,
@@ -44,9 +70,14 @@ class InputBar extends StatelessWidget {
                 minLines: 1,
                 maxLines: 4,
                 decoration: InputDecoration(
-                  hintText: 'Balance, transfer, FD — ask anything…',
+                  hintText: isListening
+                      ? 'Listening…'
+                      : 'Balance, transfer, FD — ask anything…',
                   hintStyle: TextStyle(
-                    color: Color.fromARGB(255, 102, 100, 100),
+                    color: isListening
+                        ? BankingTheme.brandPrimary
+                        : const Color.fromARGB(255, 102, 100, 100),
+                    fontStyle: isListening ? FontStyle.italic : FontStyle.normal,
                   ),
                 ),
               ),

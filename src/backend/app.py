@@ -341,3 +341,39 @@ def list_complaints(customer_id: str):
             try: r["topics"] = json.loads(r["topics"])
             except Exception: pass
     return envelope(rows)
+
+
+# ── Bills ─────────────────────────────────────────────────────────────────────
+
+@app.get(f"{V}/bills")
+def list_bills(customer_id: str):
+    rows = q("SELECT * FROM bills WHERE customer_id=? AND status='due'", (customer_id,))
+    return envelope(rows)
+
+
+class BillPayment(BaseModel):
+    customer_id:  str
+    bill_id:      str
+    from_account: str
+
+
+@app.post(f"{V}/bill-payments")
+def pay_bill(req: BillPayment):
+    bill = q("SELECT * FROM bills WHERE bill_id=? AND status='due'", (req.bill_id,), one=True)
+    if not bill:
+        raise HTTPException(404, "bill not found or already paid")
+    acc = q("SELECT * FROM accounts WHERE account_id=?", (req.from_account,), one=True)
+    if not acc:
+        raise HTTPException(404, "account not found")
+    pid = "BPY" + uuid.uuid4().hex[:8]
+    q("UPDATE bills SET status='paid' WHERE bill_id=?", (req.bill_id,))
+    q("INSERT INTO transactions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+      (pid, req.from_account, bill["amount"], "debit", "neft",
+       "bills", "success", None, bill["biller_name"], pid,
+       datetime.utcnow().isoformat()))
+    q("UPDATE accounts SET balance=balance-? WHERE account_id=?",
+      (bill["amount"], req.from_account))
+    return envelope({"payment_id": pid, "status": "success",
+                     "biller_name": bill["biller_name"],
+                     "biller_type": bill["biller_type"],
+                     "amount": bill["amount"]})

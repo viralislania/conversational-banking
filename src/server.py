@@ -72,6 +72,7 @@ AGENT_CARD = AgentCard(
         AgentSkill(id="open_fixed_deposit", name="Open Fixed Deposit",    description="Book FD/RD products",                     tags=["fd", "rd", "deposit"]),
         AgentSkill(id="fund_transfer",      name="Fund Transfer",         description="NEFT/IMPS payments with OTP",             tags=["transfer", "payment", "upi"]),
         AgentSkill(id="raise_complaint",    name="Raise Complaint",       description="Log a service complaint",                 tags=["complaint", "support"]),
+        AgentSkill(id="pay_bill",           name="Pay Bills",             description="Pay credit card or electricity bills",    tags=["bills", "payment", "credit-card"]),
         AgentSkill(id="help_knowledge",     name="Help & Policy FAQ",     description="Answers from help docs",                  tags=["faq", "help", "policy"]),
     ],
 )
@@ -155,7 +156,7 @@ def _apply_action(action: dict[str, Any], prior: dict[str, Any]) -> dict[str, An
     intent: str | None = prior.get("intent")
     pending_action: str | None = None
 
-    if name in ("show_statement", "show_txn_detail"):
+    if name in ("show_statement", "show_txn_detail", "show_transactions"):
         intent, pending_action = "account_statement", "show_txn_detail"
     elif name == "show_txn":
         # Render the tapped row's actual transaction (fields travel in context).
@@ -185,10 +186,21 @@ def _apply_action(action: dict[str, Any], prior: dict[str, Any]) -> dict[str, An
         intent, pending_action = "open_fixed_deposit", "confirm_deposit"
         if actx.get("booking_id"):
             slots["booking_id"] = actx["booking_id"]
+        if actx.get("product_id"):
+            slots["product_id"] = actx["product_id"]
+        if actx.get("amount") is not None:
+            slots["amount"] = _to_number(actx["amount"])
     elif name == "raise_complaint":
         intent = "raise_complaint"
         if actx.get("txn_id"):
             slots["txn_id"] = actx["txn_id"]
+    elif name == "select_bill":
+        intent = "pay_bill"
+        slots["bill_id"] = actx.get("bill_id")
+    elif name == "confirm_bill_pay":
+        intent, pending_action = "pay_bill", "confirm_bill_pay"
+        if actx.get("bill_id"):
+            slots["bill_id"] = actx["bill_id"]
 
     return {"intent": intent, "slots": slots, "pending_action": pending_action}
 

@@ -63,6 +63,15 @@ con.execute("INSERT OR REPLACE INTO payees VALUES (?,?,?,?,?)",
 con.execute("INSERT OR REPLACE INTO payees VALUES (?,?,?,?,?)",
             ("PYE003", "CUST001", "Rent Account", "1122334455", "SBIN0001122"))
 
+# ── Bills (credit card + electricity, due within the week) ───────────────────
+bills = [
+    ("BILL001", "CUST001", "HDFC Credit Card",   "credit_card",
+     (now + timedelta(days=5)).date().isoformat(), 12480.0, "due"),
+    ("BILL002", "CUST001", "BESCOM Electricity",  "electricity",
+     (now + timedelta(days=3)).date().isoformat(), 2140.0,  "due"),
+]
+con.executemany("INSERT OR REPLACE INTO bills VALUES (?,?,?,?,?,?,?)", bills)
+
 # ── Seeded complaint (matches "recent conversations" in Home screen) ──────────
 con.execute(
     "INSERT OR REPLACE INTO complaints VALUES (?,?,?,?,?,?,?,?,?)",

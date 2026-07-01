@@ -13,6 +13,7 @@ INTENT_REGISTRY: dict[str, dict] = {
     "fund_transfer":          {"handler": "transfer_journey", "required": ["payee_id", "amount", "rail"]},
     "transaction_failure":    {"handler": "failure_flow",     "required": []},
     "raise_complaint":        {"handler": "complaint_flow",   "required": ["description"]},
+    "pay_bill":               {"handler": "bill_journey",     "required": []},
     "help_knowledge":         {"handler": "knowledge_rag",    "required": []},
     "fallback":               {"handler": "fallback_handler", "required": []},
 }

@@ -39,8 +39,10 @@ from src.tools import (
     explain_failure,
     get_balance,
     get_statement,
+    list_bills,
     list_deposit_products,
     list_payees,
+    pay_bill,
     raise_complaint,
     search_help_docs,
 )
@@ -340,73 +342,54 @@ def deposit_journey(state: AgentState) -> AgentState:
                 kind, state.get("pending_action"),
                 {k: v for k, v in slots.items() if k in ("product_id","amount","tenure_months","booking_id")})
 
-    # Final step: the user tapped "Confirm & open deposit" on the review card.
-    # This is the money-movement call — confirm the staged booking against the
-    # backend and only then show success (no optimistic success).
-    if state.get("pending_action") == "confirm_deposit" and slots.get("booking_id"):
-        logger.info("[deposit_journey] confirm_deposit booking_id=%s amount=%s tenure=%s",
-                    slots.get("booking_id"), slots.get("amount"), slots.get("tenure_months"))
-        res     = confirm_deposit(slots["booking_id"])
-        data    = res["Data"]
+    # Path A: confirm_deposit arrives from DepositOptionsCard with product_id + amount
+    # (no staged booking yet — book and confirm in one shot)
+    if (state.get("pending_action") == "confirm_deposit"
+            and slots.get("product_id") and slots.get("amount")
+            and not slots.get("booking_id")):
+        prod_res  = list_deposit_products(kind)
+        product   = next((p for p in prod_res["Data"]
+                          if p["product_id"] == slots["product_id"]), {})
+        tenure    = int(product.get("tenure_months") or 12)
+        logger.info("[deposit_journey] book+confirm product=%s amount=%s tenure=%d",
+                    slots["product_id"], slots["amount"], tenure)
+        res     = book_deposit(state["customer_id"], slots["product_id"],
+                               float(slots["amount"]), tenure)
+        booking = res["Data"]
+        conf    = confirm_deposit(booking["booking_id"])
+        data    = conf["Data"]
         logger.info("[deposit_journey] → confirmed booking_id=%s", data.get("booking_id"))
+        return {**state,
+                "tool_result":    conf,
+                "a2ui":           a2ui.deposit_success_card(
+                                      {**data,
+                                       "amount":        slots["amount"],
+                                       "tenure_months": tenure}),
+                "response_text":  f"Aapka deposit open ho gaya! Booking {data['booking_id']} confirmed.",
+                "pending_action": None, "done": True}
+
+    # Path B: confirm_deposit from a previously staged booking (backwards compat)
+    if state.get("pending_action") == "confirm_deposit" and slots.get("booking_id"):
+        logger.info("[deposit_journey] confirm staged booking_id=%s", slots["booking_id"])
+        res  = confirm_deposit(slots["booking_id"])
+        data = res["Data"]
         return {**state,
                 "tool_result":    res,
                 "a2ui":           a2ui.deposit_success_card(
                                       {**data,
-                                       "amount":         slots.get("amount"),
-                                       "tenure_months":  slots.get("tenure_months"),
-                                       "maturity_value": slots.get("maturity_value")}),
-                "response_text":  f"Your deposit is open. Booking {data['booking_id']} confirmed.",
+                                       "amount":        slots.get("amount"),
+                                       "tenure_months": slots.get("tenure_months")}),
+                "response_text":  f"Aapka deposit open ho gaya! Booking {data['booking_id']} confirmed.",
                 "pending_action": None, "done": True}
 
-    if "product_id" not in slots:
-        logger.info("[deposit_journey] → awaiting product_id (showing %s products)", kind.upper())
-        res      = list_deposit_products(kind)
-        products = res["Data"]
-        return {**state,
-                "tool_result":  res,
-                "a2ui":         a2ui.product_cards(products),
-                "response_text": f"Here are the available {'RD' if kind=='rd' else 'FD'} products.",
-                "pending_slot": "product_id", "done": False}
-
-    # Find the selected product for constraint hints
-    prod_res  = list_deposit_products(kind)
-    prod_list = prod_res["Data"]
-    product   = next((p for p in prod_list if p["product_id"] == slots["product_id"]), {})
-
-    if "amount" not in slots:
-        return {**state,
-                "a2ui":         a2ui.deposit_amount_input(product),
-                "response_text": f"How much would you like to deposit? (min ₹{product.get('min_amount',10000):,.0f})",
-                "pending_slot": "amount", "done": False}
-
-    if "tenure_months" not in slots:
-        # For fixed-tenure products, auto-fill from the product
-        if product.get("tenure_months"):
-            slots = {**slots, "tenure_months": product["tenure_months"]}
-        else:
-            return {**state,
-                    "slots":        slots,
-                    "a2ui":         a2ui.deposit_amount_input(product),
-                    "response_text": "Please choose a tenure.",
-                    "pending_slot": "tenure_months", "done": False}
-
-    # Stage the booking (status='created'); the user must still confirm. Persist
-    # the booking id + computed figures so the confirm step can reference them.
-    logger.info("[deposit_journey] book_deposit product=%s amount=%s tenure=%s months",
-                slots["product_id"], slots["amount"], slots["tenure_months"])
-    res     = book_deposit(state["customer_id"], slots["product_id"],
-                            float(slots["amount"]), int(slots["tenure_months"]))
-    booking = res["Data"]
-    logger.info("[deposit_journey] → booking_id=%s maturity=%.2f  awaiting confirm",
-                booking["booking_id"], booking.get("maturity_value", 0))
+    # Step 1: show DepositOptionsCard — user selects product + amount inline
+    logger.info("[deposit_journey] → showing %s products", kind.upper())
+    res      = list_deposit_products(kind)
+    products = res["Data"]
     return {**state,
-            "slots":        {**slots,
-                             "booking_id":     booking["booking_id"],
-                             "maturity_value": booking.get("maturity_value")},
-            "tool_result":  res,
-            "a2ui":         a2ui.deposit_confirmation_card(booking),
-            "response_text": f"Please review and confirm. Maturity value: ₹{booking['maturity_value']:,.2f}",
+            "tool_result":    res,
+            "a2ui":           a2ui.product_cards(products),
+            "response_text":  f"Here are the available {'RD' if kind=='rd' else 'FD'} options.",
             "pending_action": "confirm_deposit", "done": False}
 
 
@@ -571,6 +554,44 @@ def complaint_flow(state: AgentState) -> AgentState:
             "done": True}
 
 
+# ── uc6: bill payment ────────────────────────────────────────────────────────
+
+def bill_journey(state: AgentState) -> AgentState:
+    slots = state.get("slots", {})
+    acc   = slots.get("account_id", DEFAULT_ACCOUNT)
+    logger.info("[bill_journey] ← pending_action=%s  bill_id=%s",
+                state.get("pending_action"), slots.get("bill_id"))
+
+    # Final step: user tapped "Confirm Payment".
+    if state.get("pending_action") == "confirm_bill_pay" and slots.get("bill_id"):
+        logger.info("[bill_journey] pay bill_id=%s from=%s", slots["bill_id"], acc)
+        res     = pay_bill(state["customer_id"], slots["bill_id"], acc)
+        payment = res["Data"]
+        logger.info("[bill_journey] → payment_id=%s amount=%.0f",
+                    payment.get("payment_id"), payment.get("amount", 0))
+        return {**state,
+                "tool_result":    res,
+                "a2ui":           a2ui.bill_success_card(payment),
+                "response_text":  f"₹{payment['amount']:,.0f} paid to {payment['biller_name']}.",
+                "pending_action": None, "done": True}
+
+    # Step 1: fetch and show BillsDueCard; inline selection + confirmation handled in Flutter
+    logger.info("[bill_journey] → fetching due bills")
+    res   = list_bills(state["customer_id"])
+    bills = res["Data"]
+    if not bills:
+        return {**state,
+                "response_text": "No bills due at the moment.",
+                "done": True}
+    count = len(bills)
+    logger.info("[bill_journey] → showing %d due bill(s)", count)
+    return {**state,
+            "tool_result":    res,
+            "a2ui":           a2ui.bills_due_card(bills),
+            "response_text":  f"Aapke {count} bill{'s' if count > 1 else ''} due {'hain' if count > 1 else 'hai'}.",
+            "pending_action": "confirm_bill_pay", "done": False}
+
+
 # ── uc3: knowledge RAG ────────────────────────────────────────────────────────
 
 def knowledge_rag(state: AgentState) -> AgentState:
@@ -609,6 +630,7 @@ def build_graph() -> StateGraph:
     g.add_node("transfer_journey", transfer_journey)
     g.add_node("failure_flow",     failure_flow)
     g.add_node("complaint_flow",   complaint_flow)
+    g.add_node("bill_journey",     bill_journey)
     g.add_node("knowledge_rag",    knowledge_rag)
     g.add_node("fallback_handler", fallback_handler)
 
@@ -620,12 +642,13 @@ def build_graph() -> StateGraph:
         "transfer_journey":  "transfer_journey",
         "failure_flow":      "failure_flow",
         "complaint_flow":    "complaint_flow",
+        "bill_journey":      "bill_journey",
         "knowledge_rag":     "knowledge_rag",
         "fallback_handler":  "fallback_handler",
     })
 
     for node in ["blocked_response","data_query","deposit_journey","transfer_journey",
-                 "failure_flow","complaint_flow","knowledge_rag","fallback_handler"]:
+                 "failure_flow","complaint_flow","bill_journey","knowledge_rag","fallback_handler"]:
         g.add_edge(node, END)
 
     return g.compile()

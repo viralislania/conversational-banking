@@ -27,6 +27,9 @@ dependencies:
 
   shared_preferences: ^2.3.0
 
+  # On-device voice input (Phase 1 skeleton — uses browser Web Speech API on web)
+  speech_to_text: ^6.6.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
